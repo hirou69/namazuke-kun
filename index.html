@@ -1,0 +1,1657 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>名前付けくん - PDFファイル名生成ツール</title>
+  <meta name="description" content="PDFの見積書・作業指示書をアップロードしてファイル名を自動生成するツール">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <style>
+    *,
+    *::before,
+    *::after {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    :root {
+      --bg-primary: #0f0f1a;
+      --bg-card: rgba(30, 30, 55, 0.7);
+      --border-color: rgba(100, 100, 200, 0.15);
+      --accent-primary: #7c5cfc;
+      --accent-secondary: #5c8afc;
+      --accent-gradient: linear-gradient(135deg, #7c5cfc, #5c8afc);
+      --text-primary: #e8e8f0;
+      --text-secondary: #a0a0b8;
+      --text-muted: #6a6a88;
+      --success: #4ade80;
+      --success-bg: rgba(74, 222, 128, 0.08);
+      --warning: #fbbf24;
+      --warning-bg: rgba(251, 191, 36, 0.08);
+      --danger: #f87171;
+      --radius: 16px;
+      --radius-sm: 10px;
+      --shadow-lg: 0 8px 32px rgba(0, 0, 0, 0.3);
+      --transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    html {
+      font-family: 'Noto Sans JP', sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      scroll-behavior: smooth;
+    }
+
+    body {
+      min-height: 100vh;
+      position: relative;
+    }
+
+    body::before {
+      content: '';
+      position: fixed;
+      inset: -50%;
+      width: 200%;
+      height: 200%;
+      background:
+        radial-gradient(ellipse at 20% 20%, rgba(124, 92, 252, 0.06) 0%, transparent 50%),
+        radial-gradient(ellipse at 70% 80%, rgba(92, 138, 252, 0.06) 0%, transparent 50%);
+      animation: bgShift 20s ease-in-out infinite alternate;
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    @keyframes bgShift {
+      0% {
+        transform: translate(0, 0);
+      }
+
+      100% {
+        transform: translate(-5%, 3%);
+      }
+    }
+
+    .container {
+      position: relative;
+      z-index: 1;
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 48px 32px;
+    }
+
+    .header {
+      text-align: center;
+      margin-bottom: 40px;
+    }
+
+    .header-icon {
+      font-size: 2.5rem;
+      margin-bottom: 12px;
+    }
+
+    .header h1 {
+      font-size: 2rem;
+      font-weight: 700;
+      background: var(--accent-gradient);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      margin-bottom: 8px;
+    }
+
+    .header p {
+      color: var(--text-secondary);
+      font-size: 0.95rem;
+      line-height: 1.6;
+    }
+
+    .drop-zone {
+      position: relative;
+      border: 2px dashed var(--border-color);
+      border-radius: var(--radius);
+      background: var(--bg-card);
+      backdrop-filter: blur(20px);
+      padding: 56px 32px;
+      text-align: center;
+      cursor: pointer;
+      transition: var(--transition);
+      overflow: hidden;
+    }
+
+    .drop-zone:hover,
+    .drop-zone.drag-over {
+      border-color: var(--accent-primary);
+      background: rgba(124, 92, 252, 0.05);
+      transform: translateY(-2px);
+      box-shadow: 0 12px 40px rgba(124, 92, 252, 0.08);
+    }
+
+    .drop-zone-icon {
+      font-size: 2.5rem;
+      display: block;
+      margin-bottom: 16px;
+    }
+
+    .drop-zone-text {
+      font-size: 1.1rem;
+      font-weight: 500;
+      color: var(--text-primary);
+      margin-bottom: 8px;
+    }
+
+    .drop-zone-hint {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .drop-zone-limit {
+      font-size: 0.78rem;
+      color: var(--accent-secondary);
+      margin-top: 6px;
+      opacity: 0.8;
+    }
+
+    .file-input {
+      display: none;
+    }
+
+    /* Processing */
+    .processing {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 12px;
+      padding: 24px;
+      margin-top: 24px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--border-color);
+    }
+
+    .processing.active {
+      display: flex;
+    }
+
+    .processing-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .spinner {
+      width: 24px;
+      height: 24px;
+      border: 3px solid var(--border-color);
+      border-top-color: var(--accent-primary);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    .progress-bar-outer {
+      width: 100%;
+      max-width: 400px;
+      height: 6px;
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 4px;
+    }
+
+    .progress-bar-inner {
+      height: 100%;
+      width: 0%;
+      background: var(--accent-gradient);
+      border-radius: 4px;
+      transition: width 0.3s;
+    }
+
+    /* Results Section */
+    .result-section {
+      display: none;
+      margin-top: 32px;
+      animation: slideUp 0.5s;
+    }
+
+    .result-section.active {
+      display: block;
+    }
+
+    @keyframes slideUp {
+      from {
+        opacity: 0;
+        transform: translateY(20px);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    /* Summary Bar */
+    .summary-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 20px;
+      padding: 16px 20px;
+      background: var(--bg-card);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+    }
+
+    .summary-info {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .summary-stat {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.85rem;
+      color: var(--text-secondary);
+    }
+
+    .summary-stat .num {
+      font-weight: 700;
+      font-size: 1.1rem;
+      color: var(--text-primary);
+    }
+
+    .summary-stat.success .num {
+      color: var(--success);
+    }
+
+    .summary-stat.warning .num {
+      color: var(--warning);
+    }
+
+    .summary-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .bulk-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 16px;
+      border: none;
+      border-radius: var(--radius-sm);
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: var(--transition);
+      white-space: nowrap;
+    }
+
+    .bulk-copy-btn {
+      background: var(--accent-gradient);
+      color: #fff;
+    }
+
+    .bulk-copy-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 16px rgba(124, 92, 252, 0.3);
+    }
+
+    .bulk-download-btn {
+      background: linear-gradient(135deg, #22c55e, #16a34a);
+      color: #fff;
+    }
+
+    .bulk-download-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 16px rgba(34, 197, 94, 0.3);
+    }
+
+    .bulk-download-btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+      transform: none;
+      box-shadow: none;
+    }
+
+    .bulk-reset-btn {
+      background: transparent;
+      border: 1px solid var(--border-color) !important;
+      color: var(--text-secondary);
+    }
+
+    .bulk-reset-btn:hover {
+      border-color: var(--danger) !important;
+      color: var(--danger);
+      background: rgba(248, 113, 113, 0.05);
+    }
+
+    /* Results Table */
+    .results-table-wrap {
+      overflow-x: auto;
+      border-radius: var(--radius);
+      border: 1px solid var(--border-color);
+      background: var(--bg-card);
+      backdrop-filter: blur(20px);
+    }
+
+    .results-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+
+    .results-table thead th {
+      padding: 14px 12px;
+      text-align: left;
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      background: rgba(15, 15, 30, 0.4);
+      border-bottom: 1px solid var(--border-color);
+      white-space: nowrap;
+      position: sticky;
+      top: 0;
+      z-index: 2;
+    }
+
+    .results-table thead th:first-child {
+      width: 36px;
+      text-align: center;
+    }
+
+    .results-table tbody tr {
+      transition: background 0.2s;
+    }
+
+    .results-table tbody tr:hover {
+      background: rgba(124, 92, 252, 0.03);
+    }
+
+    .results-table tbody tr:not(:last-child) td {
+      border-bottom: 1px solid rgba(100, 100, 200, 0.08);
+    }
+
+    .results-table td {
+      padding: 10px 12px;
+      vertical-align: middle;
+    }
+
+    .results-table td:first-child {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+
+    .td-original {
+      max-width: 160px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--text-secondary);
+      font-size: 0.8rem;
+    }
+
+    .td-edit-input {
+      width: 100%;
+      min-width: 100px;
+      padding: 6px 10px;
+      background: rgba(15, 15, 30, 0.5);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 0.85rem;
+      transition: var(--transition);
+      outline: none;
+    }
+
+    .td-edit-input:focus {
+      border-color: var(--accent-primary);
+      box-shadow: 0 0 0 2px rgba(124, 92, 252, 0.1);
+    }
+
+    .td-generated {
+      font-weight: 600;
+      color: var(--text-primary);
+      word-break: break-all;
+      font-size: 0.85rem;
+    }
+
+    .td-actions {
+      white-space: nowrap;
+    }
+
+    .row-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: var(--transition);
+      font-size: 0.9rem;
+      background: transparent;
+    }
+
+    .row-copy-btn {
+      color: var(--accent-primary);
+    }
+
+    .row-copy-btn:hover {
+      background: rgba(124, 92, 252, 0.12);
+    }
+
+    .row-save-btn {
+      color: var(--success);
+    }
+
+    .row-save-btn:hover {
+      background: rgba(74, 222, 128, 0.12);
+    }
+
+    .row-copy-btn.copied {
+      color: var(--success);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 0.62rem;
+      font-weight: 600;
+      vertical-align: middle;
+      margin-left: 4px;
+    }
+
+    .badge-auto {
+      background: var(--success-bg);
+      color: var(--success);
+      border: 1px solid rgba(74, 222, 128, 0.2);
+    }
+
+    .badge-manual {
+      background: var(--warning-bg);
+      color: var(--warning);
+      border: 1px solid rgba(251, 191, 36, 0.2);
+    }
+
+    .badge-fail {
+      background: rgba(248, 113, 113, 0.08);
+      color: var(--danger);
+      border: 1px solid rgba(248, 113, 113, 0.2);
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 32px;
+      left: 50%;
+      transform: translateX(-50%) translateY(100px);
+      padding: 12px 24px;
+      background: var(--bg-card);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      font-size: 0.9rem;
+      font-weight: 500;
+      box-shadow: var(--shadow-lg);
+      transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+      z-index: 1000;
+    }
+
+    .toast.show {
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Single result (backwards compat for 1 file) */
+    .single-result {
+      display: none;
+      margin-top: 32px;
+      animation: slideUp 0.5s;
+    }
+
+    .single-result.active {
+      display: block;
+    }
+
+    .result-card {
+      background: var(--bg-card);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius);
+      padding: 28px;
+      box-shadow: var(--shadow-lg);
+    }
+
+    .result-card h2 {
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--text-muted);
+      margin-bottom: 20px;
+    }
+
+    .field-group {
+      margin-bottom: 20px;
+    }
+
+    .field-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+    }
+
+    .field-input {
+      width: 100%;
+      padding: 12px 16px;
+      background: rgba(15, 15, 30, 0.5);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 1rem;
+      transition: var(--transition);
+      outline: none;
+    }
+
+    .field-input:focus {
+      border-color: var(--accent-primary);
+      box-shadow: 0 0 0 3px rgba(124, 92, 252, 0.1);
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--border-color);
+      margin: 24px 0;
+    }
+
+    .output-section {
+      margin-top: 4px;
+    }
+
+    .output-label {
+      font-size: 0.85rem;
+      font-weight: 600;
+      letter-spacing: 0.1em;
+      color: var(--text-muted);
+      margin-bottom: 12px;
+    }
+
+    .output-box {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 20px;
+      background: linear-gradient(135deg, rgba(124, 92, 252, 0.08), rgba(92, 138, 252, 0.08));
+      border: 1px solid rgba(124, 92, 252, 0.2);
+      border-radius: var(--radius-sm);
+      min-height: 56px;
+    }
+
+    .output-text {
+      flex: 1;
+      font-size: 1.1rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      word-break: break-all;
+      line-height: 1.5;
+    }
+
+    .copy-btn {
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 20px;
+      background: var(--accent-gradient);
+      border: none;
+      border-radius: var(--radius-sm);
+      color: #fff;
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: var(--transition);
+      white-space: nowrap;
+    }
+
+    .copy-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 20px rgba(124, 92, 252, 0.3);
+    }
+
+    .copy-btn.copied {
+      background: linear-gradient(135deg, #22c55e, #16a34a);
+    }
+
+    .text-viewer {
+      margin-top: 24px;
+    }
+
+    .text-viewer-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 16px;
+      background: transparent;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 0.85rem;
+      cursor: pointer;
+      transition: var(--transition);
+    }
+
+    .text-viewer-toggle:hover {
+      border-color: var(--accent-primary);
+      color: var(--text-primary);
+    }
+
+    .text-viewer-content {
+      display: none;
+      margin-top: 12px;
+      padding: 16px;
+      background: rgba(15, 15, 30, 0.5);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      max-height: 300px;
+      overflow-y: auto;
+      font-size: 0.8rem;
+      line-height: 1.8;
+      color: var(--text-secondary);
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    .text-viewer-content.active {
+      display: block;
+    }
+
+    .action-buttons {
+      display: flex;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .download-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 20px;
+      background: linear-gradient(135deg, #22c55e, #16a34a);
+      border: none;
+      border-radius: var(--radius-sm);
+      color: #fff;
+      font-family: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: var(--transition);
+      white-space: nowrap;
+    }
+
+    .download-btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 4px 20px rgba(34, 197, 94, 0.3);
+    }
+
+    .reset-area {
+      display: flex;
+      justify-content: center;
+      margin-top: 24px;
+    }
+
+    .reset-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 24px;
+      background: transparent;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 0.9rem;
+      cursor: pointer;
+      transition: var(--transition);
+    }
+
+    .reset-btn:hover {
+      border-color: var(--danger);
+      color: var(--danger);
+      background: rgba(248, 113, 113, 0.05);
+    }
+
+    @media (max-width: 768px) {
+      .container {
+        padding: 24px 12px;
+      }
+
+      .header h1 {
+        font-size: 1.6rem;
+      }
+
+      .drop-zone {
+        padding: 40px 20px;
+      }
+
+      .summary-bar {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .summary-actions {
+        justify-content: center;
+      }
+
+      .results-table {
+        font-size: 0.8rem;
+      }
+
+      .td-edit-input {
+        min-width: 80px;
+        font-size: 0.78rem;
+      }
+
+      .output-box {
+        flex-direction: column;
+        align-items: stretch;
+      }
+
+      .action-buttons {
+        flex-direction: row;
+        justify-content: stretch;
+      }
+
+      .copy-btn,
+      .download-btn {
+        justify-content: center;
+        flex: 1;
+      }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="header-icon">📄</div>
+      <h1>名前付けくん</h1>
+      <p>PDFの見積書・作業指示書をアップロードして<br>保存用ファイル名を自動生成します</p>
+    </header>
+
+    <div class="drop-zone" id="dropZone">
+      <span class="drop-zone-icon">📁</span>
+      <div class="drop-zone-text">PDFファイルをドラッグ＆ドロップ</div>
+      <div class="drop-zone-hint">またはクリックしてファイルを選択</div>
+      <div class="drop-zone-limit">📎 複数選択OK（最大100ファイル）</div>
+      <input type="file" class="file-input" id="fileInput" accept=".pdf" multiple>
+    </div>
+
+    <div class="processing" id="processing">
+      <div class="processing-row">
+        <div class="spinner"></div>
+        <span id="processingText">PDFを解析中...</span>
+      </div>
+      <div class="progress-bar-outer" id="progressOuter" style="display:none;">
+        <div class="progress-bar-inner" id="progressBar"></div>
+      </div>
+    </div>
+
+    <!-- Single file result (shown when only 1 file) -->
+    <div class="single-result" id="singleResult">
+      <div class="result-card">
+        <h2>📋 抽出結果</h2>
+        <div class="field-group">
+          <div class="field-label">
+            得意先名
+            <span class="badge badge-auto" id="clientBadge">✓ 自動抽出</span>
+          </div>
+          <input type="text" class="field-input" id="clientInput" placeholder="得意先名を入力...">
+        </div>
+        <div class="field-group">
+          <div class="field-label">
+            現場名
+            <span class="badge badge-auto" id="siteBadge">✓ 自動抽出</span>
+          </div>
+          <input type="text" class="field-input" id="siteInput" placeholder="現場名を入力...">
+        </div>
+        <div class="divider"></div>
+        <div class="output-section">
+          <div class="output-label">📎 生成されたファイル名</div>
+          <div class="output-box">
+            <div class="output-text" id="outputText">—</div>
+            <div class="action-buttons">
+              <button class="copy-btn" id="copyBtn" title="クリップボードにコピー">
+                <span id="copyIcon">📋</span>
+                <span id="copyLabel">コピー</span>
+              </button>
+              <button class="download-btn" id="downloadBtn" title="この名前でPDFを保存">
+                <span>💾</span>
+                <span>保存</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="text-viewer">
+          <button class="text-viewer-toggle" id="textViewerToggle">
+            <span id="toggleIcon">▶</span> 抽出テキストを確認
+          </button>
+          <div class="text-viewer-content" id="textViewerContent"></div>
+        </div>
+      </div>
+      <div class="reset-area">
+        <button class="reset-btn" id="resetBtn">🔄 別のPDFを処理する</button>
+      </div>
+    </div>
+
+    <!-- Multi file results (shown when 2+ files) -->
+    <div class="result-section" id="multiResult">
+      <div class="summary-bar" id="summaryBar">
+        <div class="summary-info">
+          <div class="summary-stat">📄 <span class="num" id="statTotal">0</span> 件処理</div>
+          <div class="summary-stat success">✓ <span class="num" id="statSuccess">0</span> 件抽出成功</div>
+          <div class="summary-stat warning">⚠ <span class="num" id="statPartial">0</span> 件要確認</div>
+        </div>
+        <div class="summary-actions">
+          <button class="bulk-btn bulk-copy-btn" id="bulkCopyBtn">📋 全件コピー</button>
+          <button class="bulk-btn bulk-download-btn" id="bulkDownloadBtn">💾 全件ダウンロード</button>
+          <button class="bulk-btn bulk-reset-btn" id="bulkResetBtn">🔄 リセット</button>
+        </div>
+      </div>
+      <div class="results-table-wrap">
+        <table class="results-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>元のファイル名</th>
+              <th>得意先名</th>
+              <th>現場名</th>
+              <th>生成ファイル名</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="resultsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <canvas id="pdfCanvas" style="display:none;"></canvas>
+
+  <script>
+    // ===== PDF.js Setup =====
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    // ===== DOM =====
+    var dropZone = document.getElementById('dropZone');
+    var fileInput = document.getElementById('fileInput');
+    var processing = document.getElementById('processing');
+    var processingText = document.getElementById('processingText');
+    var progressOuter = document.getElementById('progressOuter');
+    var progressBar = document.getElementById('progressBar');
+    var singleResult = document.getElementById('singleResult');
+    var multiResult = document.getElementById('multiResult');
+    var clientInput = document.getElementById('clientInput');
+    var siteInput = document.getElementById('siteInput');
+    var clientBadge = document.getElementById('clientBadge');
+    var siteBadge = document.getElementById('siteBadge');
+    var outputText = document.getElementById('outputText');
+    var copyBtn = document.getElementById('copyBtn');
+    var copyIcon = document.getElementById('copyIcon');
+    var copyLabel = document.getElementById('copyLabel');
+    var textViewerToggle = document.getElementById('textViewerToggle');
+    var textViewerContent = document.getElementById('textViewerContent');
+    var toggleIcon = document.getElementById('toggleIcon');
+    var resetBtn = document.getElementById('resetBtn');
+    var toastEl = document.getElementById('toast');
+    var pdfCanvas = document.getElementById('pdfCanvas');
+    var downloadBtn = document.getElementById('downloadBtn');
+    var resultsBody = document.getElementById('resultsBody');
+    var bulkCopyBtn = document.getElementById('bulkCopyBtn');
+    var bulkResetBtn = document.getElementById('bulkResetBtn');
+    var statTotal = document.getElementById('statTotal');
+    var statSuccess = document.getElementById('statSuccess');
+    var statPartial = document.getElementById('statPartial');
+
+    var uploadedFile = null; // Single file mode
+    var batchResults = []; // Multi file mode: [{file, client, site, generated, text}]
+    var MAX_FILES = 100;
+
+    // ===== Naming Rules =====
+    function stripCorporate(name) {
+      if (!name) return '';
+      return name
+        .replace(/[\(（]\s*株\s*[\)）]/g, '')
+        .replace(/株式会社/g, '')
+        .replace(/[\(（]\s*有\s*[\)）]/g, '')
+        .replace(/有限会社/g, '')
+        .replace(/[\(（]\s*合\s*[\)）]/g, '')
+        .replace(/合同会社/g, '')
+        .replace(/合資会社/g, '')
+        .replace(/合名会社/g, '')
+        .replace(/一般社団法人/g, '')
+        .replace(/一般財団法人/g, '')
+        .replace(/NPO法人/g, '')
+        .trim();
+    }
+
+    function sanitizeName(name) {
+      if (!name) return '';
+      return name
+        .replace(/[\/／]/g, '_')
+        .replace(/[\\:*?"<>|]/g, '_')
+        .replace(/_+/g, '_')
+        .replace(/^_|_$/g, '')
+        .trim();
+    }
+
+    function generateFileName() {
+      var client = sanitizeName(stripCorporate(clientInput.value));
+      var site = sanitizeName(siteInput.value);
+      if (client && site) return client + '_' + site;
+      if (client) return client;
+      if (site) return site;
+      return '';
+    }
+
+    function generateFileNameFromValues(clientVal, siteVal) {
+      var client = sanitizeName(stripCorporate(clientVal));
+      var site = sanitizeName(siteVal);
+      if (client && site) return client + '_' + site;
+      if (client) return client;
+      if (site) return site;
+      return '';
+    }
+
+    function updateOutput() {
+      outputText.textContent = generateFileName() || '—';
+    }
+
+    // ===== PDF Text Extraction =====
+    function extractTextFromPDF(file) {
+      return new Promise(function (resolve, reject) {
+        var reader = new FileReader();
+        reader.onload = function (e) {
+          var data = new Uint8Array(e.target.result);
+          pdfjsLib.getDocument(data).promise.then(function (pdf) {
+            console.log('PDF loaded, pages:', pdf.numPages);
+            var textParts = [];
+            var done = 0;
+            for (var i = 1; i <= pdf.numPages; i++) {
+              (function (pageNum) {
+                pdf.getPage(pageNum).then(function (page) {
+                  page.getTextContent().then(function (content) {
+                    var pageText = content.items.map(function (item) { return item.str; }).join(' ');
+                    textParts[pageNum - 1] = pageText;
+                    done++;
+                    if (done === pdf.numPages) {
+                      resolve({ text: textParts.join('\n'), pdf: pdf });
+                    }
+                  });
+                });
+              })(i);
+            }
+            if (pdf.numPages === 0) resolve({ text: '', pdf: pdf });
+          }).catch(reject);
+        };
+        reader.onerror = function () { reject(new Error('ファイル読み込みエラー')); };
+        reader.readAsArrayBuffer(file);
+      });
+    }
+
+    // ===== OCR via Tesseract.js =====
+    function renderPDFPageToCanvas(pdf, pageNum, scale) {
+      return pdf.getPage(pageNum).then(function (page) {
+        var viewport = page.getViewport({ scale: scale || 2.0 });
+        pdfCanvas.width = viewport.width;
+        pdfCanvas.height = viewport.height;
+        var ctx = pdfCanvas.getContext('2d');
+        return page.render({ canvasContext: ctx, viewport: viewport }).promise.then(function () {
+          return pdfCanvas;
+        });
+      });
+    }
+
+    function ocrFromCanvas(canvas) {
+      return Tesseract.recognize(canvas, 'jpn', {
+        logger: function (m) {
+          if (m.status === 'recognizing text') {
+            var pct = Math.round(m.progress * 100);
+            progressBar.style.width = pct + '%';
+          } else if (m.status === 'loading language traineddata') {
+            var pct2 = Math.round(m.progress * 100);
+            progressBar.style.width = pct2 + '%';
+          }
+        }
+      }).then(function (result) {
+        progressBar.style.width = '100%';
+        return result.data.text;
+      });
+    }
+
+    // ===== OCR Text Preprocessing =====
+    function preprocessOCRText(text) {
+      return text
+        .replace(/\|/g, ' | ')
+        .replace(/([\u3000-\u9FFF\uF900-\uFAFF])\s+([\u3000-\u9FFF\uF900-\uFAFF])/g, '$1$2')
+        .replace(/([\u3000-\u9FFF\uF900-\uFAFF])\s+([\u3000-\u9FFF\uF900-\uFAFF])/g, '$1$2')
+        .replace(/([\u3000-\u9FFF\uF900-\uFAFF])\s+([\u3000-\u9FFF\uF900-\uFAFF])/g, '$1$2')
+        .replace(/\(\s*株\s*\)/g, '(株)')
+        .replace(/（\s*株\s*）/g, '（株）')
+        .replace(/\(\s*有\s*\)/g, '(有)')
+        .replace(/（\s*有\s*）/g, '（有）')
+        .replace(/\s*\|\s*/g, ' ')
+        .replace(/\s+/g, ' ')
+        .replace(/^[\s_]+/gm, '')
+        .replace(/[\s_]+$/gm, '')
+        .trim();
+    }
+
+    // ===== Label Boundaries for Table-Format =====
+    var LABELS = [
+      '見積NO', '見積No', '見積MO', '見積番号', '見積 No', '見積 NO', '見積 MO',
+      '現場名', '工事名', '物件名',
+      '案件No', '案件NO', '案件番号', '案件 No', '案件 NO',
+      '物件No', '物件NO', '物件番号', '物件 No', '物件 NO',
+      '得意先名', '得意先',
+      '注文者', '発注者', '施主名', '施主',
+      '納期', '担当者名', '担当者',
+      '発注対象', '在庫引当', '現場住所',
+      '商品名', '商品コード', '品番',
+      '数量', '金額', '単価', '合計',
+      '経理', '業務', '組立', '配達',
+      'TEL', 'FAX', '電話', '印',
+      '出力日', 'ページ', '検'
+    ];
+
+    function extractValueAfterLabel(text, label) {
+      var idx = text.indexOf(label);
+      if (idx === -1) return '';
+      var after = text.substring(idx + label.length).replace(/^[\s:：_]+/, '');
+      if (!after) return '';
+
+      var bestEnd = after.length;
+      for (var i = 0; i < LABELS.length; i++) {
+        if (LABELS[i] === label) continue;
+        var bIdx = after.indexOf(LABELS[i]);
+        if (bIdx > 0 && bIdx < bestEnd) bestEnd = bIdx;
+      }
+      return after.substring(0, bestEnd).trim();
+    }
+
+    // ===== Name Extraction =====
+    function extractClientName(rawText) {
+      var text = preprocessOCRText(rawText);
+      var lines = text.split('\n');
+      var kwList = ['得意先名', '得意先', 'お得意先名', 'お得意先', 'お客様名', 'お客様', '顧客名', '発注者名', '発注者', '施主名', '施主'];
+
+      for (var k = 0; k < kwList.length; k++) {
+        for (var l = 0; l < lines.length; l++) {
+          if (lines[l].indexOf(kwList[k]) !== -1) {
+            var val = extractValueAfterLabel(lines[l], kwList[k]);
+            if (val.length >= 2) {
+              var name = cleanClientName(val);
+              if (name.length >= 2 && name.length <= 50) return name;
+            }
+            if (l + 1 < lines.length) {
+              var next = cleanClientName(lines[l + 1].trim());
+              if (next.length >= 2 && next.length <= 50) return next;
+            }
+          }
+        }
+      }
+
+      for (var s = 0; s < lines.length; s++) {
+        var m = lines[s].match(/^(.{2,25}?)\s*(?:様|御中|殿)\s*$/);
+        if (m) {
+          var sn = cleanClientName(m[1].trim());
+          if (sn.length >= 2 && sn.length <= 40) return sn;
+        }
+      }
+      return '';
+    }
+
+    function cleanClientName(name) {
+      return name
+        .replace(/^\d{3,10}\s*/, '')
+        .replace(/\s*(様|御中|殿)\s*$/, '')
+        .replace(/[:：]\s*$/, '')
+        .replace(/\s+\d{4}[\-\/年].*$/, '')
+        .replace(/\s+〒.*$/, '')
+        .replace(/\s+TEL.*$/i, '')
+        .replace(/\s+FAX.*$/i, '')
+        .trim();
+    }
+
+    function extractSiteName(rawText) {
+      var text = preprocessOCRText(rawText);
+      var lines = text.split('\n');
+      var kwList = ['現場名', '工事名称', '工事名', '物件名', '納入先名', '納入先', '施工場所', '施工先', '邸名'];
+
+      for (var k = 0; k < kwList.length; k++) {
+        for (var l = 0; l < lines.length; l++) {
+          if (lines[l].indexOf(kwList[k]) !== -1) {
+            var val = extractValueAfterLabel(lines[l], kwList[k]);
+            if (val.length >= 2) {
+              var name = cleanSiteName(val);
+              if (name.length >= 2 && name.length <= 60) return name;
+            }
+            if (l + 1 < lines.length) {
+              var next = cleanSiteName(lines[l + 1].trim());
+              if (next.length >= 2 && next.length <= 60) return next;
+            }
+          }
+        }
+      }
+
+      var all = lines.join(' ');
+      var m = all.match(/(\S{2,10}様邸(?:\s*\S{0,30})?)/);
+      if (m) {
+        var tName = cleanSiteName(m[1].trim());
+        if (tName.length >= 2) return tName;
+      }
+      return '';
+    }
+
+    function cleanSiteName(name) {
+      return name
+        .replace(/[:：]\s*$/, '')
+        .replace(/\s+\d{4}[\-\/年].*$/, '')
+        .replace(/\s+〒.*$/, '')
+        .replace(/\s+TEL.*$/i, '')
+        .replace(/\s+FAX.*$/i, '')
+        .replace(/\s+数量.*$/, '')
+        .replace(/\s+金額.*$/, '')
+        .trim();
+    }
+
+    // ===== Event Handlers =====
+    dropZone.addEventListener('click', function () { fileInput.click(); });
+    dropZone.addEventListener('dragover', function (e) { e.preventDefault(); dropZone.classList.add('drag-over'); });
+    dropZone.addEventListener('dragleave', function () { dropZone.classList.remove('drag-over'); });
+    dropZone.addEventListener('drop', function (e) {
+      e.preventDefault();
+      dropZone.classList.remove('drag-over');
+      var files = e.dataTransfer.files;
+      var pdfFiles = [];
+      for (var i = 0; i < files.length; i++) {
+        if (files[i].type === 'application/pdf') pdfFiles.push(files[i]);
+      }
+      if (pdfFiles.length === 0) {
+        showToast('⚠️ PDFファイルを選択してください');
+        return;
+      }
+      if (pdfFiles.length > MAX_FILES) {
+        showToast('⚠️ 最大' + MAX_FILES + '個まで選択できます（' + pdfFiles.length + '個選択されています）');
+        return;
+      }
+      handleFiles(pdfFiles);
+    });
+    fileInput.addEventListener('change', function (e) {
+      var files = e.target.files;
+      if (files.length === 0) return;
+      if (files.length > MAX_FILES) {
+        showToast('⚠️ 最大' + MAX_FILES + '個まで選択できます（' + files.length + '個選択されています）');
+        fileInput.value = '';
+        return;
+      }
+      var pdfFiles = [];
+      for (var i = 0; i < files.length; i++) pdfFiles.push(files[i]);
+      handleFiles(pdfFiles);
+    });
+
+    // Single mode listeners
+    clientInput.addEventListener('input', function () {
+      clientBadge.textContent = '✎ 手動編集'; clientBadge.className = 'badge badge-manual'; updateOutput();
+    });
+    siteInput.addEventListener('input', function () {
+      siteBadge.textContent = '✎ 手動編集'; siteBadge.className = 'badge badge-manual'; updateOutput();
+    });
+    copyBtn.addEventListener('click', function () {
+      var t = outputText.textContent;
+      if (!t || t === '—') return;
+      navigator.clipboard.writeText(t).then(function () {
+        copyBtn.classList.add('copied'); copyIcon.textContent = '✅'; copyLabel.textContent = 'コピー済み';
+        showToast('✅ クリップボードにコピーしました');
+        setTimeout(function () { copyBtn.classList.remove('copied'); copyIcon.textContent = '📋'; copyLabel.textContent = 'コピー'; }, 2000);
+      }).catch(function () { showToast('❌ コピーに失敗しました'); });
+    });
+    downloadBtn.addEventListener('click', function () {
+      var fileName = generateFileName();
+      if (!fileName || !uploadedFile) {
+        showToast('⚠️ ファイル名が生成されていません');
+        return;
+      }
+      downloadFile(uploadedFile, fileName + '.pdf');
+    });
+    textViewerToggle.addEventListener('click', function () {
+      var on = textViewerContent.classList.toggle('active');
+      toggleIcon.textContent = on ? '▼' : '▶';
+    });
+    resetBtn.addEventListener('click', resetAll);
+
+    // Multi mode listeners
+    bulkCopyBtn.addEventListener('click', function () {
+      if (batchResults.length === 0) return;
+      var lines = [];
+      for (var i = 0; i < batchResults.length; i++) {
+        var r = batchResults[i];
+        var gen = generateFileNameFromValues(r.client, r.site);
+        if (gen) lines.push(gen);
+      }
+      if (lines.length === 0) {
+        showToast('⚠️ コピーできるファイル名がありません');
+        return;
+      }
+      navigator.clipboard.writeText(lines.join('\n')).then(function () {
+        showToast('✅ ' + lines.length + '件のファイル名をコピーしました');
+      }).catch(function () { showToast('❌ コピーに失敗しました'); });
+    });
+    var bulkDownloadBtn = document.getElementById('bulkDownloadBtn');
+    bulkDownloadBtn.addEventListener('click', function () {
+      if (batchResults.length === 0) return;
+      bulkDownloadBtn.disabled = true;
+      bulkDownloadBtn.textContent = '⏳ ZIP作成中...';
+      var zip = new JSZip();
+      var count = 0;
+      for (var i = 0; i < batchResults.length; i++) {
+        (function (index) {
+          var r = batchResults[index];
+          var gen = generateFileNameFromValues(r.client, r.site);
+          if (!gen || !r.file) { count++; checkDone(); return; }
+          var reader = new FileReader();
+          reader.onload = function (e) {
+            zip.file(gen + '.pdf', e.target.result);
+            count++;
+            checkDone();
+          };
+          reader.onerror = function () { count++; checkDone(); };
+          reader.readAsArrayBuffer(r.file);
+        })(i);
+      }
+      function checkDone() {
+        if (count < batchResults.length) return;
+        zip.generateAsync({ type: 'blob' }).then(function (blob) {
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = '名前付けくん_一括出力.zip';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+          bulkDownloadBtn.disabled = false;
+          bulkDownloadBtn.textContent = '💾 全件ダウンロード';
+          showToast('✅ ZIPファイルをダウンロードしました');
+        }).catch(function (err) {
+          bulkDownloadBtn.disabled = false;
+          bulkDownloadBtn.textContent = '💾 全件ダウンロード';
+          showToast('❌ ZIP作成に失敗しました: ' + err.message);
+        });
+      }
+    });
+    bulkResetBtn.addEventListener('click', resetAll);
+
+    // ===== File Handling =====
+    function handleFiles(pdfFiles) {
+      if (pdfFiles.length === 1) {
+        // Single file mode — same UI as before
+        uploadedFile = pdfFiles[0];
+        processSingleFile(pdfFiles[0]);
+      } else {
+        // Multi file mode
+        processMultipleFiles(pdfFiles);
+      }
+    }
+
+    // ===== Single File Process (original behavior) =====
+    function processSingleFile(file) {
+      processing.classList.add('active');
+      singleResult.classList.remove('active');
+      multiResult.classList.remove('active');
+      processingText.textContent = 'PDFを解析中...';
+      progressOuter.style.display = 'none';
+
+      extractTextFromPDF(file).then(function (result) {
+        var text = result.text.trim();
+        var pdf = result.pdf;
+
+        if (text.length >= 10) {
+          finishSingleExtraction(text, 'テキスト抽出');
+        } else {
+          processingText.textContent = 'スキャンPDF検出 → OCRで文字認識を開始...';
+          progressOuter.style.display = 'block';
+          renderPDFPageToCanvas(pdf, 1, 2.5).then(function (canvas) {
+            return ocrFromCanvas(canvas);
+          }).then(function (ocrText) {
+            finishSingleExtraction(ocrText, 'OCR認識');
+          }).catch(function (err) {
+            processing.classList.remove('active');
+            singleResult.classList.add('active');
+            showToast('❌ OCR処理に失敗しました: ' + err.message);
+          });
+        }
+      }).catch(function (err) {
+        processing.classList.remove('active');
+        showToast('❌ PDFの読み込みに失敗しました: ' + err.message);
+      });
+    }
+
+    function finishSingleExtraction(text, method) {
+      textViewerContent.textContent = text || '(テキストなし)';
+
+      var clientName = extractClientName(text);
+      var siteName = extractSiteName(text);
+
+      clientInput.value = clientName;
+      siteInput.value = siteName;
+
+      clientBadge.textContent = clientName ? '✓ ' + method : '⚠ 未検出';
+      clientBadge.className = clientName ? 'badge badge-auto' : 'badge badge-manual';
+      siteBadge.textContent = siteName ? '✓ ' + method : '⚠ 未検出';
+      siteBadge.className = siteName ? 'badge badge-auto' : 'badge badge-manual';
+
+      updateOutput();
+      processing.classList.remove('active');
+      singleResult.classList.add('active');
+
+      if (!clientName || !siteName) {
+        textViewerContent.classList.add('active');
+        toggleIcon.textContent = '▼';
+      }
+
+      if (!clientName && !siteName) {
+        showToast('⚠️ 自動抽出できませんでした。手動で入力してください');
+      } else if (!clientName || !siteName) {
+        showToast('⚠️ 一部のみ抽出。不足分は手動入力してください');
+      } else {
+        showToast('✅ ' + method + 'が完了しました');
+      }
+    }
+
+    // ===== Multi File Process =====
+    function processMultipleFiles(files) {
+      batchResults = [];
+      processing.classList.add('active');
+      singleResult.classList.remove('active');
+      multiResult.classList.remove('active');
+      progressOuter.style.display = 'block';
+      progressBar.style.width = '0%';
+      processingText.textContent = '0 / ' + files.length + ' 処理中...';
+
+      var fileArray = [];
+      for (var i = 0; i < files.length; i++) fileArray.push(files[i]);
+
+      var idx = 0;
+
+      function processNext() {
+        if (idx >= fileArray.length) {
+          // All done
+          processing.classList.remove('active');
+          renderBatchResults();
+          multiResult.classList.add('active');
+          var successCount = 0;
+          for (var j = 0; j < batchResults.length; j++) {
+            if (batchResults[j].client && batchResults[j].site) successCount++;
+          }
+          showToast('✅ ' + fileArray.length + '件の処理が完了しました');
+          return;
+        }
+
+        var file = fileArray[idx];
+        var current = idx + 1;
+        processingText.textContent = current + ' / ' + fileArray.length + ' 処理中... ' + truncateFileName(file.name, 30);
+        progressBar.style.width = Math.round((current / fileArray.length) * 100) + '%';
+
+        extractTextFromPDF(file).then(function (result) {
+          var text = result.text.trim();
+          var pdf = result.pdf;
+
+          if (text.length >= 10) {
+            addBatchResult(file, text);
+            idx++;
+            processNext();
+          } else {
+            // OCR fallback
+            renderPDFPageToCanvas(pdf, 1, 2.5).then(function (canvas) {
+              return ocrFromCanvas(canvas);
+            }).then(function (ocrText) {
+              addBatchResult(file, ocrText);
+              idx++;
+              processNext();
+            }).catch(function () {
+              addBatchResult(file, '');
+              idx++;
+              processNext();
+            });
+          }
+        }).catch(function () {
+          addBatchResult(file, '');
+          idx++;
+          processNext();
+        });
+      }
+
+      processNext();
+    }
+
+    function addBatchResult(file, text) {
+      var clientName = extractClientName(text);
+      var siteName = extractSiteName(text);
+      batchResults.push({
+        file: file,
+        client: clientName,
+        site: siteName,
+        generated: generateFileNameFromValues(clientName, siteName),
+        text: text
+      });
+    }
+
+    function truncateFileName(name, maxLen) {
+      if (name.length <= maxLen) return name;
+      return name.substring(0, maxLen - 3) + '...';
+    }
+
+    // ===== Render Batch Results Table =====
+    function renderBatchResults() {
+      resultsBody.innerHTML = '';
+      var successCount = 0;
+      var partialCount = 0;
+
+      for (var i = 0; i < batchResults.length; i++) {
+        (function (index) {
+          var r = batchResults[index];
+          var generated = generateFileNameFromValues(r.client, r.site);
+          r.generated = generated;
+
+          if (r.client && r.site) successCount++;
+          else partialCount++;
+
+          var tr = document.createElement('tr');
+
+          // # column
+          var tdNum = document.createElement('td');
+          tdNum.textContent = index + 1;
+          tr.appendChild(tdNum);
+
+          // Original filename
+          var tdOrig = document.createElement('td');
+          tdOrig.className = 'td-original';
+          tdOrig.textContent = r.file.name;
+          tdOrig.title = r.file.name;
+          tr.appendChild(tdOrig);
+
+          // Client input
+          var tdClient = document.createElement('td');
+          var clientInp = document.createElement('input');
+          clientInp.className = 'td-edit-input';
+          clientInp.value = r.client;
+          clientInp.placeholder = '得意先名...';
+          clientInp.addEventListener('input', function () {
+            batchResults[index].client = this.value;
+            updateRowGenerated(index);
+          });
+          tdClient.appendChild(clientInp);
+          tr.appendChild(tdClient);
+
+          // Site input
+          var tdSite = document.createElement('td');
+          var siteInp = document.createElement('input');
+          siteInp.className = 'td-edit-input';
+          siteInp.value = r.site;
+          siteInp.placeholder = '現場名...';
+          siteInp.addEventListener('input', function () {
+            batchResults[index].site = this.value;
+            updateRowGenerated(index);
+          });
+          tdSite.appendChild(siteInp);
+          tr.appendChild(tdSite);
+
+          // Generated name
+          var tdGen = document.createElement('td');
+          tdGen.className = 'td-generated';
+          tdGen.id = 'gen-' + index;
+          tdGen.textContent = generated || '—';
+          tr.appendChild(tdGen);
+
+          // Actions
+          var tdAct = document.createElement('td');
+          tdAct.className = 'td-actions';
+
+          var copyB = document.createElement('button');
+          copyB.className = 'row-btn row-copy-btn';
+          copyB.title = 'コピー';
+          copyB.textContent = '📋';
+          copyB.addEventListener('click', function () {
+            var gen = batchResults[index].generated;
+            if (!gen) return;
+            navigator.clipboard.writeText(gen).then(function () {
+              copyB.classList.add('copied');
+              copyB.textContent = '✅';
+              setTimeout(function () {
+                copyB.classList.remove('copied');
+                copyB.textContent = '📋';
+              }, 1500);
+            });
+          });
+          tdAct.appendChild(copyB);
+
+          var saveB = document.createElement('button');
+          saveB.className = 'row-btn row-save-btn';
+          saveB.title = '保存';
+          saveB.textContent = '💾';
+          saveB.addEventListener('click', function () {
+            var gen = batchResults[index].generated;
+            if (!gen || !batchResults[index].file) {
+              showToast('⚠️ ファイル名が生成されていません');
+              return;
+            }
+            downloadFile(batchResults[index].file, gen + '.pdf');
+          });
+          tdAct.appendChild(saveB);
+
+          tr.appendChild(tdAct);
+          resultsBody.appendChild(tr);
+        })(i);
+      }
+
+      statTotal.textContent = batchResults.length;
+      statSuccess.textContent = successCount;
+      statPartial.textContent = partialCount;
+    }
+
+    function updateRowGenerated(index) {
+      var r = batchResults[index];
+      var gen = generateFileNameFromValues(r.client, r.site);
+      r.generated = gen;
+      var el = document.getElementById('gen-' + index);
+      if (el) el.textContent = gen || '—';
+      updateSummaryStats();
+    }
+
+    function updateSummaryStats() {
+      var s = 0, p = 0;
+      for (var i = 0; i < batchResults.length; i++) {
+        if (batchResults[i].client && batchResults[i].site) s++;
+        else p++;
+      }
+      statSuccess.textContent = s;
+      statPartial.textContent = p;
+    }
+
+    // ===== Download Helper =====
+    function downloadFile(file, fileName) {
+      var url = URL.createObjectURL(file);
+      var a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('✅ 「' + fileName + '」を保存しました');
+    }
+
+    // ===== Reset =====
+    function resetAll() {
+      singleResult.classList.remove('active');
+      multiResult.classList.remove('active');
+      processing.classList.remove('active');
+      clientInput.value = ''; siteInput.value = '';
+      outputText.textContent = '—';
+      textViewerContent.textContent = ''; textViewerContent.classList.remove('active');
+      toggleIcon.textContent = '▶'; fileInput.value = '';
+      clientBadge.textContent = '✓ 自動抽出'; clientBadge.className = 'badge badge-auto';
+      siteBadge.textContent = '✓ 自動抽出'; siteBadge.className = 'badge badge-auto';
+      progressOuter.style.display = 'none'; progressBar.style.width = '0%';
+      uploadedFile = null;
+      batchResults = [];
+      resultsBody.innerHTML = '';
+    }
+
+    // ===== Toast =====
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add('show');
+      setTimeout(function () { toastEl.classList.remove('show'); }, 3000);
+    }
+  </script>
+</body>
+
+</html>
